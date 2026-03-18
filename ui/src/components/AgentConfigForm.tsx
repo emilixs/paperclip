@@ -492,9 +492,17 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                     }}
                   />
                 </Field>
-                <div className="rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-                  Prompt template is replayed on every heartbeat. Keep it compact and dynamic to avoid recurring token cost and cache churn.
-                </div>
+                {config.instructionsFilePath ? (
+                  <div className="rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                    <strong>Note:</strong> This agent loads instructions from <code className="bg-amber-500/20 px-1 rounded">{String(config.instructionsFilePath)}</code>.
+                    The prompt template is sent <em>in addition</em> to that file on every heartbeat.
+                    For role definitions and detailed instructions, edit the file directly instead.
+                  </div>
+                ) : (
+                  <div className="rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                    Prompt template is replayed on every heartbeat. Keep it compact and dynamic to avoid recurring token cost and cache churn.
+                  </div>
+                )}
               </>
             )}
           </div>
