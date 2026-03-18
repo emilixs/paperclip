@@ -36,6 +36,8 @@ import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
 import { findServerAdapter, listAdapterModels } from "../adapters/index.js";
 import { redactEventPayload } from "../redaction.js";
 import { redactCurrentUserValue } from "../log-redaction.js";
+import { scaffoldAgentFiles } from "../services/memory.js";
+import { logger } from "../middleware/logger.js";
 import { runClaudeLogin } from "@paperclipai/adapter-claude-local/server";
 import {
   DEFAULT_CODEX_LOCAL_BYPASS_APPROVALS_AND_SANDBOX,
@@ -783,6 +785,13 @@ export function agentRoutes(db: Db) {
       hireInput.adapterType,
       normalizedAdapterConfig,
     );
+    // Auto-set instructionsFilePath if cwd is available and path not already set
+    const hireAgentCwd = typeof normalizedAdapterConfig.cwd === 'string' ? normalizedAdapterConfig.cwd : '';
+    if (!normalizedAdapterConfig.instructionsFilePath && hireAgentCwd) {
+      const hireAgentDir = path.join(hireAgentCwd, 'agents', deriveAgentUrlKey(hireInput.name));
+      normalizedAdapterConfig.instructionsFilePath = path.join(hireAgentDir, 'AGENTS.md');
+    }
+
     const normalizedHireInput = {
       ...hireInput,
       adapterConfig: normalizedAdapterConfig,
@@ -898,6 +907,20 @@ export function agentRoutes(db: Db) {
       });
     }
 
+    // Fire-and-forget: scaffold agent files on disk
+    if (hireAgentCwd) {
+      const hireAgentDir = path.join(hireAgentCwd, 'agents', deriveAgentUrlKey(agent.name));
+      scaffoldAgentFiles({
+        agentHome: hireAgentDir,
+        agentName: agent.name,
+        agentRole: agent.role ?? 'agent',
+        agentTitle: agent.title ?? undefined,
+        capabilities: typeof normalizedHireInput.capabilities === 'string' ? normalizedHireInput.capabilities : undefined,
+      }).catch((err) => {
+        logger.warn({ err, agentId: agent.id }, 'agent file scaffolding failed');
+      });
+    }
+
     res.status(201).json({ agent, approval });
   });
 
@@ -923,6 +946,13 @@ export function agentRoutes(db: Db) {
       req.body.adapterType,
       normalizedAdapterConfig,
     );
+
+    // Auto-set instructionsFilePath if cwd is available and path not already set
+    const createAgentCwd = typeof normalizedAdapterConfig.cwd === 'string' ? normalizedAdapterConfig.cwd : '';
+    if (!normalizedAdapterConfig.instructionsFilePath && createAgentCwd) {
+      const createAgentDir = path.join(createAgentCwd, 'agents', deriveAgentUrlKey(req.body.name));
+      normalizedAdapterConfig.instructionsFilePath = path.join(createAgentDir, 'AGENTS.md');
+    }
 
     const agent = await svc.create(companyId, {
       ...req.body,
@@ -956,6 +986,19 @@ export function agentRoutes(db: Db) {
         },
         actor.actorType === "user" ? actor.actorId : null,
       );
+    }
+
+    // Fire-and-forget: scaffold agent files on disk
+    if (createAgentCwd) {
+      const createAgentDir = path.join(createAgentCwd, 'agents', deriveAgentUrlKey(agent.name));
+      scaffoldAgentFiles({
+        agentHome: createAgentDir,
+        agentName: agent.name,
+        agentRole: agent.role ?? 'agent',
+        agentTitle: agent.title ?? undefined,
+      }).catch((err) => {
+        logger.warn({ err, agentId: agent.id }, 'agent file scaffolding failed');
+      });
     }
 
     res.status(201).json(agent);
