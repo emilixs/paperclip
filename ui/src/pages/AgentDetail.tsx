@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { agentsApi, type AgentKey, type ClaudeLoginResult, type AvailableSkill } from "../api/agents";
 import { budgetsApi } from "../api/budgets";
 import { heartbeatsApi } from "../api/heartbeats";
-import { ApiError } from "../api/client";
+import { ApiError, api } from "../api/client";
 import { ChartCard, RunActivityChart, PriorityChart, IssueStatusChart, SuccessRateChart } from "../components/ActivityCharts";
 import { activityApi } from "../api/activity";
 import { issuesApi } from "../api/issues";
@@ -1404,6 +1404,8 @@ function ConfigurationTab({
         sectionLayout="cards"
       />
 
+      <AgentFilesSection agent={agent} />
+
       <div>
         <h3 className="text-sm font-medium mb-3">Permissions</h3>
         <div className="border border-border rounded-lg p-4">
@@ -1422,6 +1424,224 @@ function ConfigurationTab({
             </Button>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---- Agent Files Section ---- */
+
+const AGENT_FILES = ["AGENTS.md", "SOUL.md", "HEARTBEAT.md", "TOOLS.md", "MEMORY.md"] as const;
+
+function AgentFilesSection({ agent }: { agent: Agent }) {
+  const [selectedFile, setSelectedFile] = useState<string>(AGENT_FILES[0]);
+  const [fileContent, setFileContent] = useState<string>("");
+  const [isDirty, setIsDirty] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+
+  // Derive agent folder from instructionsFilePath or agent name
+  const agentFolder = useMemo(() => {
+    const instrPath = agent.adapterConfig?.instructionsFilePath;
+    if (typeof instrPath === "string" && instrPath.trim().length > 0) {
+      // e.g. "/path/to/Paperclip/agents/founding-engineer/AGENTS.md" → "agents/founding-engineer/"
+      const match = instrPath.match(/(agents\/[^/]+)\//);
+      if (match) return match[1];
+    }
+    // Fallback: derive from agent name
+    const slug = (agent.name || "agent").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    return `agents/${slug}`;
+  }, [agent.adapterConfig?.instructionsFilePath, agent.name]);
+
+  // Fetch file list
+  const { data: filesData, isLoading: filesLoading } = useQuery({
+    queryKey: ["agents", agent.id, "memory", "files"],
+    queryFn: () => api.get<{ files: string[] }>(`/agents/${agent.id}/memory/files`),
+  });
+
+  const existingFiles = useMemo(() => {
+    if (!filesData?.files) return new Set<string>();
+    const set = new Set<string>();
+    for (const f of filesData.files) {
+      for (const name of AGENT_FILES) {
+        if (f.endsWith(`/${name}`) || f === name) {
+          set.add(name);
+        }
+      }
+    }
+    return set;
+  }, [filesData]);
+
+  // Resolve the full path of the selected file from the file list
+  const resolveFilePath = useCallback(
+    (filename: string) => {
+      if (filesData?.files) {
+        const match = filesData.files.find((f) => f.endsWith(`/${filename}`) || f === filename);
+        if (match) return match;
+      }
+      return `${agentFolder}/${filename}`;
+    },
+    [filesData, agentFolder],
+  );
+
+  // Fetch selected file content
+  const filePath = resolveFilePath(selectedFile);
+  const {
+    data: fileData,
+    isLoading: fileLoading,
+    error: fileError,
+  } = useQuery({
+    queryKey: ["agents", agent.id, "memory", "file", filePath],
+    queryFn: () =>
+      api.get<{ content: string }>(`/agents/${agent.id}/memory/file?path=${encodeURIComponent(filePath)}`),
+    enabled: existingFiles.has(selectedFile),
+  });
+
+  // Update content when file data loads
+  useEffect(() => {
+    if (fileData?.content !== undefined) {
+      setFileContent(fileData.content);
+      setIsDirty(false);
+      setSaveStatus("idle");
+    }
+  }, [fileData?.content]);
+
+  // Reset when switching files
+  useEffect(() => {
+    if (!existingFiles.has(selectedFile)) {
+      setFileContent("");
+      setIsDirty(false);
+      setSaveStatus("idle");
+    }
+  }, [selectedFile, existingFiles]);
+
+  // Save mutation
+  const saveMutation = useMutation({
+    mutationFn: (params: { path: string; content: string }) =>
+      api.put<{ ok: boolean }>(`/agents/${agent.id}/memory/file`, params),
+    onMutate: () => setSaveStatus("saving"),
+    onSuccess: () => {
+      setSaveStatus("saved");
+      setIsDirty(false);
+      setTimeout(() => setSaveStatus("idle"), 2000);
+    },
+    onError: () => setSaveStatus("error"),
+  });
+
+  const handleSave = () => {
+    saveMutation.mutate({ path: filePath, content: fileContent });
+  };
+
+  const handleCreate = () => {
+    saveMutation.mutate(
+      { path: `${agentFolder}/${selectedFile}`, content: "" },
+    );
+  };
+
+  const fileExists = existingFiles.has(selectedFile);
+
+  return (
+    <div>
+      <h3 className="text-sm font-medium mb-3">Agent Files</h3>
+      <div className="border border-border rounded-lg p-4 space-y-3">
+        {/* File tabs */}
+        <div className="flex flex-wrap gap-1.5">
+          {AGENT_FILES.map((name) => (
+            <button
+              key={name}
+              onClick={() => {
+                if (isDirty && !window.confirm("You have unsaved changes. Discard?")) return;
+                setSelectedFile(name);
+                setIsDirty(false);
+                setSaveStatus("idle");
+              }}
+              className={`px-2.5 py-1 text-xs font-mono rounded-md border transition-colors ${
+                selectedFile === name
+                  ? "bg-accent text-accent-foreground border-border"
+                  : existingFiles.has(name)
+                    ? "bg-transparent text-muted-foreground border-transparent hover:bg-accent/50 hover:border-border"
+                    : "bg-transparent text-muted-foreground/50 border-transparent hover:bg-accent/50 hover:border-border italic"
+              }`}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+
+        {/* File content area */}
+        {filesLoading ? (
+          <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin mr-2" />
+            Loading files...
+          </div>
+        ) : !fileExists ? (
+          <div className="flex flex-col items-center justify-center py-12 gap-3 text-sm text-muted-foreground">
+            <span>
+              <span className="font-mono">{selectedFile}</span> does not exist yet.
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-3 text-xs"
+              onClick={handleCreate}
+              disabled={saveMutation.isPending}
+            >
+              {saveMutation.isPending ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                  Creating...
+                </>
+              ) : (
+                "Create"
+              )}
+            </Button>
+          </div>
+        ) : fileLoading ? (
+          <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin mr-2" />
+            Loading {selectedFile}...
+          </div>
+        ) : fileError ? (
+          <div className="flex items-center justify-center py-12 text-sm text-red-500">
+            Failed to load {selectedFile}
+          </div>
+        ) : (
+          <>
+            <textarea
+              value={fileContent}
+              onChange={(e) => {
+                setFileContent(e.target.value);
+                setIsDirty(true);
+                setSaveStatus("idle");
+              }}
+              className="w-full min-h-[300px] resize-y rounded-md border border-border bg-background p-3 font-mono text-sm leading-relaxed focus:outline-none focus:ring-1 focus:ring-ring"
+              spellCheck={false}
+            />
+            <div className="flex items-center justify-end gap-2">
+              {saveStatus === "saved" && (
+                <span className="text-xs text-green-500">Saved</span>
+              )}
+              {saveStatus === "error" && (
+                <span className="text-xs text-red-500">Save failed</span>
+              )}
+              <Button
+                size="sm"
+                variant="default"
+                className="h-7 px-3 text-xs"
+                onClick={handleSave}
+                disabled={!isDirty || saveMutation.isPending}
+              >
+                {saveMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                    Saving...
+                  </>
+                ) : (
+                  "Save"
+                )}
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
