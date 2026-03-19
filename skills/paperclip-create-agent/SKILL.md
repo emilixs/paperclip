@@ -124,6 +124,50 @@ For each linked issue, either:
 - close it if approval resolved the request, or
 - comment in markdown with links to the approval and next actions.
 
+9. Personalize Agent Files
+
+After the agent is created (either immediately or after approval), personalize its scaffold files.
+
+The scaffold creates files with `<!-- PERSONALIZE: SECTION_NAME ... -->` markers. For each file, read the current content, replace every PERSONALIZE marker with real content tailored to the agent's role, capabilities, and mission.
+
+### Personalization Principles
+
+**SOUL.md** — This is the most important file to personalize. It defines WHO the agent is.
+- Mission: What they own that nobody else does
+- Operating Principles: Specific enough that two people would make the same decision
+- Domain Expertise: Technical knowledge unique to this role
+- Output Structure: Exact format for recurring deliverables
+- Escalation Protocol: Concrete thresholds with numbers, not vague "when important"
+
+**HEARTBEAT.md** — Define the exact execution steps for this agent's role.
+- What tools to call, in what order
+- What data to extract and how to format it
+- Cost instrumentation if applicable
+
+**AGENTS.md** — Add role-specific rules and core responsibility.
+
+**TOOLS.md** — List the specific MCP tools this agent will use.
+
+**MEMORY.md** — Seed with company context relevant to this agent's role.
+
+### How to Personalize
+
+For each file, read it, replace PERSONALIZE sections with real content, then save:
+
+```sh
+# Read current content
+curl -sS "$PAPERCLIP_API_URL/api/agents/<agent-id>/memory/file?path=agents/<url-key>/SOUL.md" \
+  -H "Authorization: Bearer $PAPERCLIP_API_KEY"
+
+# Save updated content
+curl -sS -X PUT "$PAPERCLIP_API_URL/api/agents/<agent-id>/memory/file" \
+  -H "Authorization: Bearer $PAPERCLIP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"path": "agents/<url-key>/SOUL.md", "content": "..."}'
+```
+
+Do NOT skip personalization. Generic agent files produce generic agents. The quality of the agent's work is directly proportional to the specificity of its SOUL.md and HEARTBEAT.md.
+
 ## Quality Bar
 
 Before sending a hire request:
