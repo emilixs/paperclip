@@ -233,6 +233,8 @@ async function buildClaudeRuntimeConfig(input: ClaudeExecutionInput): Promise<Cl
     env.PAPERCLIP_RUNTIME_PRIMARY_URL = runtimePrimaryUrl;
   }
 
+  // Memory context is now injected into the user message, not as an env var.
+
   for (const [key, value] of Object.entries(envConfig)) {
     if (typeof value === "string") env[key] = value;
   }
@@ -305,10 +307,17 @@ export async function runClaudeLogin(input: {
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const { runId, agent, runtime, config, context, onLog, onMeta, authToken } = ctx;
 
-  const promptTemplate = asString(
-    config.promptTemplate,
-    "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work.",
-  );
+  // Prompt template: use custom if set, otherwise vary by wake reason
+  const customPromptTemplate = asString(config.promptTemplate, "").trim();
+  const wakeReason = asString(context.wakeReason, "");
+  let promptTemplate: string;
+  if (customPromptTemplate) {
+    promptTemplate = customPromptTemplate;
+  } else if (wakeReason === "heartbeat_timer") {
+    promptTemplate = "Read $AGENT_HOME/HEARTBEAT.md and follow it strictly. You are {{agent.name}}.";
+  } else {
+    promptTemplate = "You are {{agent.name}}. Continue your Paperclip work.";
+  }
   const model = asString(config.model, "");
   const effort = asString(config.effort, "");
   const chrome = asBoolean(config.chrome, false);
@@ -349,14 +358,35 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const skillsDir = await buildSkillsDir();
 
   // When instructionsFilePath is configured, create a combined temp file that
-  // includes both the file content and the path directive, so we only need
-  // --append-system-prompt-file (Claude CLI forbids using both flags together).
+  // includes the file content, companion files (SOUL.md, TOOLS.md), and a path
+  // directive. Only one --append-system-prompt-file is supported by Claude CLI.
   let effectiveInstructionsFilePath = instructionsFilePath;
   if (instructionsFilePath) {
     const instructionsContent = await fs.readFile(instructionsFilePath, "utf-8");
+    const instructionsDirPath = path.dirname(instructionsFilePath);
+
+    // Auto-load companion files from the same directory (OpenClaw pattern)
+    const companionFiles = ["SOUL.md", "TOOLS.md"];
+    const companionSections: string[] = [];
+    for (const filename of companionFiles) {
+      const companionPath = path.join(instructionsDirPath, filename);
+      try {
+        const content = await fs.readFile(companionPath, "utf-8");
+        if (content.trim().length > 0) {
+          companionSections.push(`\n\n---\n\n<!-- Loaded from ${companionPath} -->\n\n${content}`);
+        }
+      } catch {
+        // File doesn't exist — skip silently
+      }
+    }
+
     const pathDirective = `\nThe above agent instructions were loaded from ${instructionsFilePath}. Resolve any relative file references from ${instructionsFileDir}.`;
     const combinedPath = path.join(skillsDir, "agent-instructions.md");
-    await fs.writeFile(combinedPath, instructionsContent + pathDirective, "utf-8");
+    await fs.writeFile(
+      combinedPath,
+      instructionsContent + companionSections.join("") + pathDirective,
+      "utf-8",
+    );
     effectiveInstructionsFilePath = combinedPath;
   }
 
@@ -389,16 +419,48 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
       : "";
   const sessionHandoffNote = asString(context.paperclipSessionHandoffMarkdown, "").trim();
+
+  // Build issue context for direct wakes (not heartbeats)
+  let issueContextSection = "";
+  if (wakeReason && wakeReason !== "heartbeat_timer") {
+    const issueTitle = asString(context.issueTitle, "");
+    const issueIdentifier = asString(context.issueIdentifier, "");
+    if (issueIdentifier || issueTitle) {
+      const ref = issueIdentifier || "issue";
+      switch (wakeReason) {
+        case "issue_assigned":
+          issueContextSection = `You have been assigned ${ref}: "${issueTitle}". Work on it.`;
+          break;
+        case "mention":
+          issueContextSection = `You were mentioned on ${ref}: "${issueTitle}". Check the latest comment.`;
+          break;
+        case "comment":
+        case "wake_comment":
+          issueContextSection = `New comment on ${ref}: "${issueTitle}". Read and respond.`;
+          break;
+        default:
+          issueContextSection = `You were woken for ${ref}: "${issueTitle}".`;
+      }
+    }
+  }
+
+  // QMD memory context (injected in user message, not env var)
+  const memoryContext = asString(context.paperclipMemoryContext, "").trim();
+
   const prompt = joinPromptSections([
     renderedBootstrapPrompt,
     sessionHandoffNote,
+    issueContextSection,
+    memoryContext,
     renderedPrompt,
   ]);
   const promptMetrics = {
     promptChars: prompt.length,
     bootstrapPromptChars: renderedBootstrapPrompt.length,
     sessionHandoffChars: sessionHandoffNote.length,
-    heartbeatPromptChars: renderedPrompt.length,
+    issueContextChars: issueContextSection.length,
+    memoryContextChars: memoryContext.length,
+    renderedPromptChars: renderedPrompt.length,
   };
 
   const buildClaudeArgs = (resumeSessionId: string | null) => {

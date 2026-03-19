@@ -28,6 +28,7 @@ import { costService } from "./costs.js";
 import { budgetService, type BudgetEnforcementScope } from "./budgets.js";
 import { secretService } from "./secrets.js";
 import { resolveDefaultAgentWorkspaceDir, resolveManagedProjectWorkspaceDir } from "../home-paths.js";
+import { createMemoryService } from "./memory.js";
 import { summarizeHeartbeatRunResultJson } from "./heartbeat-run-summary.js";
 import {
   buildWorkspaceReadyComment,
@@ -700,6 +701,7 @@ export function heartbeatService(db: Db) {
     cancelWorkForScope: cancelBudgetScopeWork,
   };
   const budgets = budgetService(db, budgetHooks);
+  const memorySvc = createMemoryService();
 
   async function getAgent(agentId: string) {
     return db
@@ -1921,6 +1923,11 @@ export function heartbeatService(db: Db) {
     if (executionWorkspace.projectId && !readNonEmptyString(context.projectId)) {
       context.projectId = executionWorkspace.projectId;
     }
+    // Pass issue title and identifier to the adapter context for direct-wake messages
+    if (issueContext) {
+      context.issueTitle = issueContext.title ?? null;
+      context.issueIdentifier = issueContext.identifier ?? null;
+    }
     const runtimeSessionFallback = taskKey || resetTaskSession ? null : runtime.sessionId;
     let previousSessionDisplayId = truncateDisplayId(
       taskSessionForRun?.sessionDisplayId ??
@@ -2125,6 +2132,25 @@ export function heartbeatService(db: Db) {
           payload: meta as unknown as Record<string, unknown>,
         });
       };
+
+      // Inject relevant memories into agent context
+      if (executionWorkspace.cwd) {
+        try {
+          const collectionName = agent.companyId.replace(/-/g, "").slice(0, 16);
+          const memoryContext = await memorySvc.getWakeContext({
+            agentName: agent.name,
+            issueTitle: issueContext?.title ?? "",
+            wakeReason: readNonEmptyString(context.wakeReason) ?? undefined,
+            collection: collectionName,
+            maxTokens: 2000,
+          });
+          if (memoryContext) {
+            context.paperclipMemoryContext = memoryContext;
+          }
+        } catch (err) {
+          logger.warn({ err, agentId: agent.id }, "wake memory context injection failed");
+        }
+      }
 
       const adapter = getServerAdapter(agent.adapterType);
       const authToken = adapter.supportsLocalAgentJwt
@@ -2340,6 +2366,14 @@ export function heartbeatService(db: Db) {
         }
       }
       await finalizeAgentStatus(agent.id, outcome);
+
+      // Post-run: index agent memory for QMD search (fire-and-forget)
+      if (outcome === "succeeded" && executionWorkspace.cwd) {
+        const collectionName = agent.companyId.replace(/-/g, "").slice(0, 16);
+        memorySvc.indexProject(executionWorkspace.cwd, collectionName).catch((err) => {
+          logger.warn({ err, agentId: agent.id, runId }, "post-run memory indexing failed");
+        });
+      }
     } catch (err) {
       const message = redactCurrentUserText(err instanceof Error ? err.message : "Unknown adapter failure");
       logger.error({ err, runId }, "heartbeat execution failed");
