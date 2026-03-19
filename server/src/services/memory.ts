@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFile as execFileCallback, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { logger } from "../middleware/logger.js";
+import { resolveScaffoldTemplatesDir } from "../home-paths.js";
 
 const execFile = promisify(execFileCallback);
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -434,6 +435,106 @@ export function createMemoryService(opts: MemoryServiceOpts = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Scaffold template management
+// ---------------------------------------------------------------------------
+
+const SCAFFOLD_TEMPLATE_FILES = [
+  "AGENTS.md",
+  "SOUL.md",
+  "HEARTBEAT.md",
+  "TOOLS.md",
+  "MEMORY.md",
+] as const;
+
+/**
+ * Load a scaffold template from disk, falling back to a hardcoded default.
+ */
+export async function loadScaffoldTemplate(
+  filename: string,
+  fallback: string,
+): Promise<string> {
+  const tmplPath = path.join(resolveScaffoldTemplatesDir(), `${filename}.tmpl`);
+  try {
+    return await fsp.readFile(tmplPath, "utf-8");
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Save a custom scaffold template to disk.
+ */
+export async function saveScaffoldTemplate(
+  filename: string,
+  content: string,
+): Promise<void> {
+  const dir = resolveScaffoldTemplatesDir();
+  await fsp.mkdir(dir, { recursive: true });
+  await fsp.writeFile(path.join(dir, `${filename}.tmpl`), content, "utf-8");
+}
+
+/**
+ * Delete a custom scaffold template (revert to default).
+ */
+export async function deleteScaffoldTemplate(filename: string): Promise<void> {
+  const tmplPath = path.join(resolveScaffoldTemplatesDir(), `${filename}.tmpl`);
+  try {
+    await fsp.unlink(tmplPath);
+  } catch {
+    // File didn't exist — that's fine
+  }
+}
+
+/**
+ * List all scaffold templates with their content and custom/default status.
+ */
+export async function listScaffoldTemplates(): Promise<
+  Array<{ name: string; hasCustom: boolean; content: string }>
+> {
+  const results: Array<{ name: string; hasCustom: boolean; content: string }> = [];
+
+  // We need the default generators — use empty placeholders so callers see the template shape
+  const defaultGenerators: Record<string, string> = {
+    "AGENTS.md": generateAgentsMd("{{agentName}}", "{{agentRole}}", "{{agentTitle}}", "{{capabilities}}"),
+    "SOUL.md": generateSoulMd("{{agentName}}", "{{agentRole}}", "{{agentTitle}}"),
+    "HEARTBEAT.md": generateHeartbeatMd("{{agentName}}", "{{agentRole}}"),
+    "TOOLS.md": generateToolsMd(),
+    "MEMORY.md": generateMemoryMd("{{agentName}}", "{{agentRole}}"),
+  };
+
+  for (const name of SCAFFOLD_TEMPLATE_FILES) {
+    const tmplPath = path.join(resolveScaffoldTemplatesDir(), `${name}.tmpl`);
+    let hasCustom = false;
+    let content = defaultGenerators[name] ?? "";
+
+    try {
+      content = await fsp.readFile(tmplPath, "utf-8");
+      hasCustom = true;
+    } catch {
+      // Use default
+    }
+
+    results.push({ name, hasCustom, content });
+  }
+
+  return results;
+}
+
+/**
+ * Apply simple {{variable}} replacement on a template string.
+ */
+function applyTemplateVariables(
+  template: string,
+  vars: Record<string, string>,
+): string {
+  let result = template;
+  for (const [key, value] of Object.entries(vars)) {
+    result = result.replaceAll(`{{${key}}}`, value);
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // Agent file scaffolding
 // ---------------------------------------------------------------------------
 
@@ -655,15 +756,34 @@ export async function scaffoldAgentFiles(
     await fsp.mkdir(dir, { recursive: true });
   }
 
-  // Define files and their content generators
-  const files: Array<[string, string]> = [
-    [path.join(agentHome, "AGENTS.md"), generateAgentsMd(agentName, agentRole, agentTitle, capabilities)],
-    [path.join(agentHome, "SOUL.md"), generateSoulMd(agentName, agentRole, agentTitle)],
-    [path.join(agentHome, "HEARTBEAT.md"), generateHeartbeatMd(agentName, agentRole)],
-    [path.join(agentHome, "TOOLS.md"), generateToolsMd()],
-    [path.join(agentHome, "MEMORY.md"), generateMemoryMd(agentName, agentRole)],
-    [path.join(agentHome, "life", "index.md"), generateLifeIndexMd()],
+  // Template variable map for {{variable}} replacement
+  const templateVars: Record<string, string> = {
+    agentName,
+    agentRole,
+    roleLabel: roleLabel(agentRole),
+    agentTitle: agentTitle ?? "",
+    capabilities: capabilities ?? "",
+  };
+
+  // Load templates (custom from disk or hardcoded fallback), then apply variables
+  const templateEntries: Array<[string, string, string]> = [
+    ["AGENTS.md", path.join(agentHome, "AGENTS.md"), generateAgentsMd(agentName, agentRole, agentTitle, capabilities)],
+    ["SOUL.md", path.join(agentHome, "SOUL.md"), generateSoulMd(agentName, agentRole, agentTitle)],
+    ["HEARTBEAT.md", path.join(agentHome, "HEARTBEAT.md"), generateHeartbeatMd(agentName, agentRole)],
+    ["TOOLS.md", path.join(agentHome, "TOOLS.md"), generateToolsMd()],
+    ["MEMORY.md", path.join(agentHome, "MEMORY.md"), generateMemoryMd(agentName, agentRole)],
   ];
+
+  const files: Array<[string, string]> = [];
+  for (const [tmplName, filePath, fallback] of templateEntries) {
+    const raw = await loadScaffoldTemplate(tmplName, fallback);
+    // If custom template was loaded, apply variable replacement;
+    // if fallback, variables are already baked in
+    const content = raw !== fallback ? applyTemplateVariables(raw, templateVars) : raw;
+    files.push([filePath, content]);
+  }
+  // life/index.md has no template — always use generator
+  files.push([path.join(agentHome, "life", "index.md"), generateLifeIndexMd()]);
 
   for (const [filePath, content] of files) {
     if (await writeIfMissing(filePath, content)) {
