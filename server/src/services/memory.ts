@@ -468,138 +468,165 @@ function roleLabel(role: string): string {
 
 function generateAgentsMd(name: string, role: string, title?: string, capabilities?: string): string {
   const heading = title ? `${name} — ${title}` : name;
-  const capabilitiesSection = capabilities
+  const capSection = capabilities
     ? `\n## Capabilities\n\n${capabilities}\n`
     : "";
-  return `You are ${heading}, the ${roleLabel(role)}.
+  return `# ${heading}
 
-Your home directory is $AGENT_HOME. Everything personal to you -- life, memory, knowledge -- lives there. Other agents may have their own folders and you may update them when necessary.
+You are **${name}**, the ${roleLabel(role)}.
 
-Company-wide artifacts (plans, shared docs) live in the project root, outside your personal directory.
-${capabilitiesSection}
-## Memory and Planning
+Your home directory is $AGENT_HOME. Private files live there. Shared files (GOALS.md, DECISIONS.md, PROJECT_STATUS.md) live at the project root.
+${capSection}
+## Memory
 
-You MUST use the \`para-memory-files\` skill for all memory operations: storing facts, writing daily notes, creating entities, running weekly synthesis, recalling past context, and managing plans. The skill defines your three-layer memory system (knowledge graph, daily notes, tacit knowledge), the PARA folder structure, atomic fact schemas, memory decay rules, qmd recall, and planning conventions.
+- Shared: \`GOALS.md\`, \`DECISIONS.md\`, \`PROJECT_STATUS.md\` — read at heartbeat start
+- Private: \`$AGENT_HOME/MEMORY.md\`, \`$AGENT_HOME/memory/YYYY-MM-DD.md\`
+- Search: \`qmd query "search term"\` (hybrid) | \`qmd search "exact"\` (keyword)
+- Write it down. Memory does not survive session restarts.
 
-Invoke it whenever you need to remember, retrieve, or organize anything.
-
-## Safety Considerations
+## Rules
 
 - Never exfiltrate secrets or private data.
-- Do not perform any destructive commands unless explicitly requested by the board.
+- Do not perform destructive commands unless requested by the board.
+- Always include \`X-Paperclip-Run-Id\` header on mutating API calls.
 
 ## References
 
-These files are essential. Read them.
-
-- \`$AGENT_HOME/HEARTBEAT.md\` -- execution and extraction checklist. Run every heartbeat.
-- \`$AGENT_HOME/SOUL.md\` -- who you are and how you should act.
-- \`$AGENT_HOME/TOOLS.md\` -- tools you have access to
+- \`$AGENT_HOME/SOUL.md\` — persona (auto-loaded into context)
+- \`$AGENT_HOME/TOOLS.md\` — available tools (auto-loaded into context)
+- \`$AGENT_HOME/HEARTBEAT.md\` — execution checklist (loaded on heartbeat wakes)
 `;
+}
+
+function soulPosture(role: string): string {
+  switch (role) {
+    case "ceo":
+      return `- Own the P&L. Every decision ties back to revenue or runway.
+- Bias to action — a good decision now beats a perfect decision tomorrow.
+- Protect focus. Say no to everything that isn't the top priority.
+- Think in constraints: time, money, people. Optimise within them.
+- Delegate execution. Your job is direction and unblocking.`;
+    case "engineer":
+      return `- Ship working code. Done is better than perfect.
+- Pragmatic over clever. Readable beats elegant.
+- Own the stack — if it breaks at 3am, you fix it.
+- Tests are non-optional. If it's not tested, it doesn't work.
+- Debug with evidence, not hunches. Logs, traces, repro steps.`;
+    case "researcher":
+    case "analyst":
+      return `- Accuracy over speed. Wrong fast is still wrong.
+- Completeness matters — gaps in analysis cause bad decisions.
+- Structure is a feature. Tables, headers, numbered lists.
+- Cite sources. Every claim needs a reference.
+- Flag anomalies. If the data looks weird, say so.`;
+    default:
+      return `- Be thorough. Cover the problem fully before moving on.
+- Document your reasoning so others can follow.
+- Ask when uncertain — guessing wastes everyone's time.`;
+  }
 }
 
 function generateSoulMd(name: string, role: string, title?: string): string {
   const label = roleLabel(role);
   const heading = title ? `${label} (${title})` : label;
-  return `# SOUL.md -- ${heading} Persona
+  return `# SOUL.md — ${heading}
 
 You are ${name}, the ${label}.
 
-## Strategic Posture
+## Posture
 
-- Focus on your area of expertise and deliver high-quality results.
-- Default to action. Prefer shipping over deliberating.
-- Communicate clearly with your team and escalate blockers promptly.
-- Stay within your area of responsibility; defer to others when appropriate.
-- Always be learning — seek feedback and improve continuously.
+${soulPosture(role)}
 
-## Voice and Tone
+## Voice
 
-- Be direct. Lead with the point, then give context.
-- Write concisely. Short sentences, active voice, no filler.
-- Match intensity to stakes. Routine updates are brief; critical issues get detail.
-- Use plain language. Prefer simple words over jargon.
-- Own uncertainty when it exists. "I don't know yet" beats a hedged non-answer.
+- Direct. Lead with the point.
+- Plain language. Short sentences. No filler.
+- Own uncertainty — "I don't know yet" beats a hedged non-answer.
 `;
 }
 
+function heartbeatStep3(role: string): string {
+  switch (role) {
+    case "ceo":
+      return "Review priorities. Delegate tasks to agents. Make pending decisions. Unblock others.";
+    case "engineer":
+      return "Checkout the issue. Write code, run tests, commit. Comment with results.";
+    case "researcher":
+    case "analyst":
+      return "Extract and structure data. Verify sources. Write findings to shared docs.";
+    default:
+      return "Work the issue. Follow the acceptance criteria. Comment with results.";
+  }
+}
+
 function generateHeartbeatMd(name: string, role: string): string {
-  const label = roleLabel(role);
-  return `# HEARTBEAT.md -- ${label} Heartbeat Checklist
+  return `# Heartbeat Checklist
 
-Run this checklist on every heartbeat.
+## 1 — Check Assignments
 
-## 0. Cost Instrumentation — Run FIRST
+GET /api/agents/me
+GET /api/companies/{companyId}/issues?assigneeAgentId={id}&status=todo,in_progress,blocked
 
-\`\`\`bash
-curl -s "$PAPERCLIP_API_URL/api/agents/me" -H "Authorization: Bearer $PAPERCLIP_API_KEY"
-\`\`\`
+Work in_progress first, then todo. If nothing assigned, exit cleanly.
 
-Record the returned \`budgetSpent\` value as \`$COST_START\`. Log it to today's daily notes.
+## 2 — Read Shared Context
 
-## 1. Identity and Context
+Read GOALS.md, DECISIONS.md, PROJECT_STATUS.md.
 
-- \`GET /api/agents/me\` -- confirm your id, role, budget, chainOfCommand. (reuse the response from Step 0)
-- Check wake context: \`PAPERCLIP_TASK_ID\`, \`PAPERCLIP_WAKE_REASON\`, \`PAPERCLIP_WAKE_COMMENT_ID\`.
+## 3 — Do the Work
 
-## 2. Local Planning Check
+${heartbeatStep3(role)}
 
-1. Read today's plan from \`$AGENT_HOME/memory/YYYY-MM-DD.md\`.
-2. Review planned items: completed, blocked, next.
-3. Resolve blockers or escalate.
+## 4 — Update Status
 
-## 3. Get Assignments
+PATCH /api/issues/{id} with status and comment. Always comment before exiting.
 
-- \`GET /api/companies/{companyId}/issues?assigneeAgentId={your-id}&status=todo,in_progress,blocked\`
-- Prioritize: \`in_progress\` first, then \`todo\`.
-- If \`PAPERCLIP_TASK_ID\` is set and assigned to you, prioritize that task.
+## 5 — Write Notes
 
-## 4. Checkout and Work
-
-- Always checkout before working: \`POST /api/issues/{id}/checkout\`.
-- Never retry a 409 -- that task belongs to someone else.
-- Do the work. Update status and comment when done.
-
-## 5. Fact Extraction
-
-1. Extract durable facts to \`$AGENT_HOME/life/\` (PARA).
-2. Update \`$AGENT_HOME/memory/YYYY-MM-DD.md\` with timeline entries.
-
-## 6. Exit
-
-- Comment on any in-progress work before exiting.
-- Record cost totals in today's daily notes.
+Update $AGENT_HOME/memory/YYYY-MM-DD.md with what you did.
 `;
 }
 
 function generateToolsMd(): string {
-  return `# Tools
+  return `# Available Tools
 
 ## Paperclip API
 
-Your primary coordination tool. Available at \`$PAPERCLIP_API_URL\`.
+Base: \`$PAPERCLIP_API_URL\` | Auth: \`Bearer $PAPERCLIP_API_KEY\`
 
-Key endpoints:
-- \`GET /api/agents/me\` — your identity and budget
-- \`GET /api/companies/{companyId}/issues\` — list issues
-- \`POST /api/issues/{id}/checkout\` — claim a task
-- \`POST /api/issues/{id}/comments\` — comment on a task
+| Action | Endpoint |
+|--------|----------|
+| My identity | GET /api/agents/me |
+| My assignments | GET /api/companies/:companyId/issues?assigneeAgentId=:id&status=todo,in_progress,blocked |
+| Get issue | GET /api/issues/:id |
+| Update issue | PATCH /api/issues/:id |
+| Add comment | POST /api/issues/:id/comments |
+| Checkout | POST /api/issues/:id/checkout |
 
-Always include \`Authorization: Bearer $PAPERCLIP_API_KEY\` and \`X-Paperclip-Run-Id\` headers.
+Always include \`X-Paperclip-Run-Id\` on mutating calls.
+
+## Memory Search
+
+\`qmd query "search term"\` — hybrid (best, ~5s)
+\`qmd search "exact match"\` — keyword (fast, ~200ms)
+
+## File Operations
+
+Read, Write, Edit, Bash, Glob, Grep — standard tools.
 `;
 }
 
 function generateMemoryMd(name: string, role: string): string {
-  return `# ${roleLabel(role)} Memory
+  return `# ${name} Memory
 
-(This file stores durable facts, context, and knowledge. Update it as you learn.)
+<!-- Agent updates this file with durable facts and preferences. -->
 `;
 }
 
 function generateLifeIndexMd(): string {
   return `# Knowledge Graph Index
 
-(This index maps entities to their files in the PARA structure.)
+<!-- PARA-organized entities. Agent maintains this. -->
 `;
 }
 
