@@ -591,6 +591,18 @@ ${capSection}
 - Do not perform destructive commands unless requested by the board.
 - Always include \`X-Paperclip-Run-Id\` header on mutating API calls.
 
+<!-- PERSONALIZE: CORE_RESPONSIBILITY
+Define this agent's primary responsibility in 2-4 sentences. What do they do every heartbeat?
+What is their unique contribution to the team?
+-->
+
+<!-- PERSONALIZE: ROLE_SPECIFIC_RULES
+Add 3-7 rules specific to this agent's role. Examples:
+- What should they never do?
+- What must they always do before exiting?
+- What are their escalation triggers?
+-->
+
 ## References
 
 - \`$AGENT_HOME/SOUL.md\` — persona (auto-loaded into context)
@@ -643,6 +655,31 @@ ${soulPosture(role)}
 - Direct. Lead with the point.
 - Plain language. Short sentences. No filler.
 - Own uncertainty — "I don't know yet" beats a hedged non-answer.
+
+<!-- PERSONALIZE: MISSION
+One paragraph defining this agent's mission. What are they the organization's expert in?
+What do they own that nobody else does?
+-->
+
+<!-- PERSONALIZE: OPERATING_PRINCIPLES
+5-15 bullet points that define this agent's judgment calls. These should be specific enough
+that two people reading them would make the same decision in the same situation.
+-->
+
+<!-- PERSONALIZE: DOMAIN_EXPERTISE
+What does this agent know that other agents don't? Specific technical knowledge,
+tools expertise, domain terminology, data formats, etc.
+-->
+
+<!-- PERSONALIZE: OUTPUT_STRUCTURE
+If this agent produces recurring deliverables (reports, code reviews, analyses),
+define the exact structure here. Same format every time enables comparison.
+-->
+
+<!-- PERSONALIZE: ESCALATION_PROTOCOL
+Concrete thresholds for when to escalate. Not "escalate when important" but
+specific numbers: "stale spike +3", "negative throughput 2 consecutive weeks", etc.
+-->
 `;
 }
 
@@ -677,6 +714,11 @@ Read GOALS.md, DECISIONS.md, PROJECT_STATUS.md.
 ## 3 — Do the Work
 
 ${heartbeatStep3(role)}
+
+<!-- PERSONALIZE: WORK_STEPS
+Replace step 3 with the detailed execution steps specific to this agent's role.
+Be explicit about what tools to use, what data to extract, what format to produce.
+-->
 
 ## 4 — Update Status
 
@@ -714,6 +756,11 @@ Always include \`X-Paperclip-Run-Id\` on mutating calls.
 ## File Operations
 
 Read, Write, Edit, Bash, Glob, Grep — standard tools.
+
+<!-- PERSONALIZE: ROLE_TOOLS
+List the specific MCP tools and integrations this agent will use beyond the standard Paperclip API.
+Examples: Jira MCP tools, Slack MCP tools, GitHub MCP tools, etc.
+-->
 `;
 }
 
@@ -721,6 +768,14 @@ function generateMemoryMd(name: string, role: string): string {
   return `# ${name} Memory
 
 <!-- Agent updates this file with durable facts and preferences. -->
+
+<!-- PERSONALIZE: SEED_KNOWLEDGE
+Add the minimum context this agent needs for its first run:
+- Company details relevant to their role
+- Key project identifiers
+- Tool configurations and access details
+- Domain-specific facts
+-->
 `;
 }
 

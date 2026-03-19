@@ -1455,7 +1455,7 @@ function AgentFilesSection({ agent }: { agent: Agent }) {
   // Fetch file list
   const { data: filesData, isLoading: filesLoading } = useQuery({
     queryKey: ["agents", agent.id, "memory", "files"],
-    queryFn: () => api.get<{ files: string[] }>(`/agents/${agent.id}/memory/files`),
+    queryFn: () => api.get<{ files: Array<{ path: string; modifiedAt: string }> }>(`/agents/${agent.id}/memory/files`),
   });
 
   const existingFiles = useMemo(() => {
@@ -1463,20 +1463,24 @@ function AgentFilesSection({ agent }: { agent: Agent }) {
     const set = new Set<string>();
     for (const f of filesData.files) {
       for (const name of AGENT_FILES) {
-        if (f.endsWith(`/${name}`) || f === name) {
+        if (f.path === `${agentFolder}/${name}`) {
           set.add(name);
         }
       }
     }
     return set;
-  }, [filesData]);
+  }, [filesData, agentFolder]);
 
   // Resolve the full path of the selected file from the file list
   const resolveFilePath = useCallback(
     (filename: string) => {
       if (filesData?.files) {
-        const match = filesData.files.find((f) => f.endsWith(`/${filename}`) || f === filename);
-        if (match) return match;
+        // Prefer the file within this agent's own folder
+        const ownPath = `${agentFolder}/${filename}`;
+        const ownMatch = filesData.files.find((f) => f.path === ownPath);
+        if (ownMatch) return ownMatch.path;
+        const match = filesData.files.find((f) => f.path.endsWith(`/${filename}`) || f.path === filename);
+        if (match) return match.path;
       }
       return `${agentFolder}/${filename}`;
     },
