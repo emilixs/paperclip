@@ -70,6 +70,7 @@ export const queryKeys = {
   instance: {
     schedulerHeartbeats: ["instance", "scheduler-heartbeats"] as const,
     experimentalSettings: ["instance", "experimental-settings"] as const,
+    scaffoldTemplates: ["instance", "scaffold-templates"] as const,
   },
   health: ["health"] as const,
   secrets: {

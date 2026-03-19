@@ -90,6 +90,23 @@ export function resolveManagedProjectWorkspaceDir(input: {
   );
 }
 
+export function resolveQmdIndexPath(companyId: string): string {
+  const trimmed = companyId.trim();
+  if (!PATH_SEGMENT_RE.test(trimmed)) {
+    throw new Error(`Invalid company id for QMD index path '${companyId}'.`);
+  }
+  return path.resolve(
+    resolvePaperclipInstanceRoot(),
+    "data",
+    "qmd-indexes",
+    `${trimmed}.sqlite`,
+  );
+}
+
+export function resolveScaffoldTemplatesDir(): string {
+  return path.resolve(resolvePaperclipInstanceRoot(), "templates", "scaffold");
+}
+
 export function resolveHomeAwarePath(value: string): string {
   return path.resolve(expandHomePrefix(value));
 }
